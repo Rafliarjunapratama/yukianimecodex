@@ -42,14 +42,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private isAuditingProject = false;
   private lastProjectAuditAt = 0;
   private readonly runner = new CodexRunner();
-  private readonly skillManager = new HermesSkillManager();
+  private readonly skillManager: HermesSkillManager;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly manager: ProfileManager,
     private readonly onOpenDashboard: () => void,
     private readonly onAfterTurn: () => void
-  ) {}
+  ) {
+    this.skillManager = new HermesSkillManager(this.context.extensionUri.fsPath);
+  }
 
   public resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.view = webviewView;

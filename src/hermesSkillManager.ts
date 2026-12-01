@@ -14,15 +14,18 @@ export interface HermesSkill {
  * Discovers and loads SKILL.md definitions from workspace .agents/plugins and .agents/skills.
  */
 export class HermesSkillManager {
+  constructor(private readonly extensionPath?: string) {}
+
   public discoverSkills(): HermesSkill[] {
     const roots = this.getSearchRoots();
     const seenPaths = new Set<string>();
+    const seenIds = new Set<string>();
     const skills: HermesSkill[] = [];
 
     for (const root of roots) {
       const pluginsDir = path.join(root, '.agents', 'plugins');
       if (fs.existsSync(pluginsDir) && fs.statSync(pluginsDir).isDirectory()) {
-        this.scanPluginsDir(pluginsDir, seenPaths, skills);
+        this.scanPluginsDir(pluginsDir, seenPaths, seenIds, skills);
       }
 
       for (const directRel of [
@@ -31,8 +34,15 @@ export class HermesSkillManager {
       ]) {
         const directDir = path.join(root, directRel);
         if (fs.existsSync(directDir) && fs.statSync(directDir).isDirectory()) {
-          this.scanSkillsDir(directDir, 'workspace', seenPaths, skills);
+          this.scanSkillsDir(directDir, 'workspace', seenPaths, seenIds, skills);
         }
+      }
+    }
+
+    if (this.extensionPath) {
+      const builtinPluginsDir = path.join(this.extensionPath, 'skills', 'plugins');
+      if (fs.existsSync(builtinPluginsDir) && fs.statSync(builtinPluginsDir).isDirectory()) {
+        this.scanPluginsDir(builtinPluginsDir, seenPaths, seenIds, skills);
       }
     }
 
@@ -72,6 +82,7 @@ export class HermesSkillManager {
   private scanPluginsDir(
     pluginsDir: string,
     seenPaths: Set<string>,
+    seenIds: Set<string>,
     out: HermesSkill[]
   ): void {
     let entries: fs.Dirent[];
@@ -85,7 +96,7 @@ export class HermesSkillManager {
       if (!entry.isDirectory()) continue;
       const skillsDir = path.join(pluginsDir, entry.name, 'skills');
       if (fs.existsSync(skillsDir) && fs.statSync(skillsDir).isDirectory()) {
-        this.scanSkillsDir(skillsDir, entry.name, seenPaths, out);
+        this.scanSkillsDir(skillsDir, entry.name, seenPaths, seenIds, out);
       }
     }
   }
@@ -94,6 +105,7 @@ export class HermesSkillManager {
     skillsDir: string,
     category: string,
     seenPaths: Set<string>,
+    seenIds: Set<string>,
     out: HermesSkill[]
   ): void {
     let entries: fs.Dirent[];
@@ -112,8 +124,11 @@ export class HermesSkillManager {
       seenPaths.add(resolved);
 
       const meta = this.parseFrontmatter(resolved, entry.name);
+      const id = `${category}/${meta.name}`;
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
       out.push({
-        id: `${category}/${meta.name}`,
+        id,
         name: meta.name,
         category,
         description: meta.description,

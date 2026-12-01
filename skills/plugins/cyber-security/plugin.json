@@ -1,0 +1,5 @@
+{
+  "name": "cyber-security",
+  "description": "Koleksi 12 Skill Keamanan Web & API (OWASP Top 10, SQLi, IDOR, Auth, RBAC, XSS, CSRF, File Upload, Laravel & PHP Security, Security Code Review, dan Security Report Generator)",
+  "version": "1.0.0"
+}
