@@ -8,13 +8,13 @@ Ekstensi VS Code yang menggabungkan **Codex Account Switcher + Live Quota Monito
 - **Codex Account Switcher & Quota Tracker:** Simpan/ganti akun Codex (`~/.codex/auth.json`) dengan cepat dan pantau kuota harian/mingguan langsung dari Status Bar & Dashboard.
 - **2D VTuber Yuki Suou Live Rig:** Ekspresi reaktif, lip-sync, eye tracking ke kursor, background pilihan (Cafeteria, Station, Ocean, Sakura, Cyber, Study, Midnight, atau Custom Image).
 - **Suara Indonesia & Jepang:** Otomatis memakai **Edge Neural Female TTS (`id-ID-GadisNeural` / `ja-JP-NanamiNeural`)** tanpa setup tambahan, serta mendukung server **RVC Voice Cloning** opsional lewat Kaggle/Colab (`colab/Yuki_Suou_RVC_Kaggle.ipynb`).
-- **Mode Build, Auto-Test, Review & Skill Loader:**
-  - `💬 Chat Biasa` — Tanya jawab cepat.
-  - `🛠️ Build + Auto-Test` — Memuat skill dari `.agents/plugins/*/skills/*/SKILL.md` dan menjalankan tes otomatis (`🧪 Test`).
+- **Mode Build, Auto-Test, Review & 39 Built-in Skills:**
+  - `💬 Chat Biasa` — Tanya jawab cepat tanpa instruksi tambahan.
+  - `🛠️ Build + Auto-Test` — Otomatis memakai **39 skill bawaan** (`skills/plugins` — Core, UI/UX, Animation, Backend API, Cyber Security) plus skill lokal dari `.agents/plugins` / `.agents/skills` jika ada di workspace, lalu menjalankan tes otomatis (`🧪 Test`).
   - `🐛 Cari Bug & Saran UI` — Audit bug, keamanan, dan saran perbaikan tampilan.
-- **Share Screen / Cek Tampilan Web (`🌐 Web` & `📎 Foto`):** Buka URL lokal di VS Code Simple Browser sekaligus capture screenshot ke Codex (`codex -i`).
-- **Kartu Pilihan Interaktif + Preview:** Jika AI menawarkan beberapa opsi desain, tampil sebagai kartu preview yang bisa langsung diklik.
-- **History Percakapan Persisten & Mode Tidur (`😴`):** Simpan/buka/hapus riwayat chat, atau aktifkan Mode Tidur agar bot hanya membalas saat diajak chat.
+- **Share Screen / Cek Tampilan Web (`🌐 Web` & `📎 Foto`):** Buka URL lokal di VS Code Simple Browser sekaligus capture screenshot ke Codex (`codex -i`) — mendukung Windows, macOS, & Linux.
+- **Kartu Pilihan Interaktif + Preview & Markdown Rapi:** Jika AI menawarkan beberapa opsi desain, tampil sebagai kartu preview visual yang bisa langsung diklik, lengkap dengan indikator loading proses dan format Markdown bersih.
+- **History Percakapan, Mode Tidur (`😴`), & Hemat Kredit (`🔍`):** Simpan/buka/hapus riwayat chat, aktifkan Mode Tidur agar bot hanya membalas saat diajak chat, atur Auto Cari Problem (`🔍`, default OFF untuk hemat kredit), serta buka panel kanan (`⇄`).
 
 ## Prasyarat
 1. **VS Code** `^1.85.0`
