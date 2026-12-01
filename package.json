@@ -1,0 +1,114 @@
+{
+  "name": "codex-account-switcher",
+  "displayName": "LLMSwitcher",
+  "description": "LLMSwitcher — Switch Codex accounts and monitor daily/weekly token & quota usage from the VS Code Status Bar.",
+  "version": "1.0.0",
+  "publisher": "local",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Rafliarjunapratama/yukianimecodex.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "codexSwitcher.openDashboard",
+        "title": "Codex Switcher: Open Token & Account Dashboard"
+      },
+      {
+        "command": "codexSwitcher.openYukiChat",
+        "title": "LLMSwitcher: Open Yuki Suou Chat"
+      },
+      {
+        "command": "codexSwitcher.switchAccount",
+        "title": "Codex Switcher: Switch Account (QuickPick)"
+      },
+      {
+        "command": "codexSwitcher.saveCurrentAccount",
+        "title": "Codex Switcher: Save Current Account"
+      },
+      {
+        "command": "codexSwitcher.prepareFreshLogin",
+        "title": "Codex Switcher: Add Another Account (Fresh Login)"
+      },
+      {
+        "command": "codexSwitcher.renameAccount",
+        "title": "Codex Switcher: Rename Account"
+      },
+      {
+        "command": "codexSwitcher.removeAccount",
+        "title": "Codex Switcher: Remove Account"
+      },
+      {
+        "command": "codexSwitcher.openProfilesFolder",
+        "title": "Codex Switcher: Open Profiles Folder"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "llmSwitcher",
+          "title": "LLMSwitcher (Yuki Chat)",
+          "icon": "media/yuki/expr-wink.png"
+        }
+      ]
+    },
+    "views": {
+      "llmSwitcher": [
+        {
+          "type": "webview",
+          "id": "llmSwitcher.yukiChatView",
+          "name": "Yuki Suou Chat (Codex)"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "LLMSwitcher",
+      "properties": {
+        "codexSwitcher.afterSwitchBehavior": {
+          "type": "string",
+          "enum": [
+            "restartExtensionHost",
+            "reloadWindow",
+            "none"
+          ],
+          "default": "restartExtensionHost",
+          "description": "Action to run after switching Codex accounts so the Codex extension picks up the new session."
+        },
+        "codexSwitcher.autoSwitchOnLimitReached": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically switch to another saved Codex account when the active account reaches its usage limit."
+        },
+        "codexSwitcher.yukiTtsUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Optional local TTS/GPT-SoVITS endpoint for Yuki Suou cloned voice (use {text} placeholder, e.g. http://127.0.0.1:9880/?text={text}). Leave empty to use built-in Web Speech TTS."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "npx @vscode/vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  },
+  "dependencies": {
+    "msedge-tts": "^2.1.1"
+  }
+}
