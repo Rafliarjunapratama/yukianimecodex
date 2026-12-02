@@ -1,10 +1,11 @@
 import { execFile } from 'child_process';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
-import { CodexRunner } from './codexRunner';
+import { AgentBackend, CodexRunner } from './codexRunner';
 import { HermesSkill, HermesSkillManager } from './hermesSkillManager';
 import { ProfileManager } from './profileManager';
 
@@ -25,6 +26,7 @@ export interface ChatSession {
   id: string;
   title: string;
   threadId?: string;
+  agent?: AgentBackend;
   updatedAt: string;
   messages: ChatMessageItem[];
 }
@@ -88,6 +90,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         skillId?: string;
         autoTest?: boolean;
         imagePath?: string;
+        imageDataUrl?: string;
+        agent?: AgentBackend;
       }) => {
         switch (msg.type) {
           case 'sendPrompt':
@@ -97,7 +101,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 msg.model,
                 msg.skillId,
                 msg.autoTest,
-                msg.imagePath
+                msg.imagePath,
+                msg.agent
               );
             }
             break;
@@ -149,6 +154,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
               await this.context.globalState.update('yukiSelectedModel', msg.model);
             }
             break;
+          case 'saveAgent':
+            if (msg.agent) {
+              const prev = this.context.globalState.get<AgentBackend>('yukiSelectedAgent', 'codex');
+              await this.context.globalState.update('yukiSelectedAgent', msg.agent);
+              if (prev !== msg.agent) {
+                this.threadId = undefined;
+              }
+            }
+            break;
           case 'saveVoice':
             if (typeof msg.enabled === 'boolean') {
               await this.context.globalState.update('yukiVoiceEnabled', msg.enabled);
@@ -180,9 +194,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             }
             break;
           case 'refreshSkills':
+            const refreshedSkills = this.skillManager.discoverSkills();
             this.postMessage({
               type: 'skillsList',
-              skills: this.skillManager.discoverSkills(),
+              skills: refreshedSkills.map((skill) => ({
+                ...skill,
+                shortDescription: this.getSkillShortDescription(skill.name, skill.category)
+              })),
             });
             break;
           case 'captureWebScreen':
@@ -190,6 +208,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             break;
           case 'pickAttachImage':
             await this.handlePickAttachImage();
+            break;
+          case 'pasteImage':
+            if (msg.imageDataUrl) {
+              await this.handlePastedImage(msg.imageDataUrl);
+            }
             break;
           case 'requestCustomTts':
             if (msg.text) {
@@ -275,10 +298,90 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     } catch {
       // ignore cache read error
     }
-    for (const fallback of ['gpt-5.3-codex', 'gpt-5.2-codex', 'gpt-5.1-codex-mini', 'o3']) {
+    for (const fallback of [
+      'gpt-6.2-astra',
+      'gpt-6.2-sol',
+      'gpt-6.1-sol',
+      'gpt-6-astra',
+      'gpt-5.6-luna',
+      'gpt-5.3-codex',
+      'gpt-5.2-codex',
+      'gpt-5.1-codex-mini',
+      'o3'
+    ]) {
       models.add(fallback);
     }
     return Array.from(models);
+  }
+
+  private getModelDisplayName(model: string): string {
+    const names: Record<string, string> = {
+      auto: 'Model: Auto',
+      'gpt-6.2-astra': 'GPT-6.2 Astra · Coding kompleks',
+      'gpt-6.2-sol': 'GPT-6.2 Sol · Serbaguna',
+      'gpt-6.1-sol': 'GPT-6.1 Sol',
+      'gpt-6-astra': 'GPT-6 Astra',
+      'gpt-5.6-luna': 'GPT-5.6 Luna · Cepat',
+      'gpt-5.3-codex': 'GPT-5.3 Codex',
+      'gpt-5.2-codex': 'GPT-5.2 Codex',
+      'gpt-5.1-codex-mini': 'GPT-5.1 Codex Mini',
+      o3: 'o3'
+    };
+    return names[model] ?? model;
+  }
+
+  private getSkillShortDescription(name: string, category: string): string {
+    const descriptions: Record<string, string> = {
+      'code-generator': 'Buat kode baru',
+      'code-refactor': 'Rapikan kode',
+      'codebase-mapper': 'Petakan proyek',
+      'dependency-manager': 'Kelola dependensi',
+      'feature-planner': 'Rencanakan fitur',
+      'legacy-code-modernizer': 'Perbarui kode lama',
+      'project-analyzer': 'Analisis proyek',
+      'software-architect': 'Rancang struktur aplikasi',
+      'aceternity-ui': 'Buat komponen UI interaktif',
+      heroui: 'Rancang komponen antarmuka',
+      'magic-ui': 'Tambahkan efek visual',
+      'react-bits': 'Buat komponen React',
+      'twentyfirst-dev': 'Terapkan pola UI modern',
+      'gsap-animation': 'Buat animasi GSAP',
+      'lottie-animation': 'Gunakan animasi Lottie',
+      'lucide-icons': 'Pilih ikon antarmuka',
+      'motion-animation': 'Buat animasi antarmuka',
+      'react-flow': 'Buat diagram alur',
+      'recharts-dashboard': 'Buat grafik dashboard',
+      'threejs-visualization': 'Buat visualisasi 3D',
+      'drizzle-orm': 'Kelola skema dan query',
+      'laravel-backend': 'Bangun backend Laravel',
+      'prisma-orm': 'Kelola model data',
+      'react-hook-form': 'Buat form React',
+      'swagger-openapi': 'Dokumentasikan API',
+      'tanstack-query': 'Kelola data server',
+      'zod-validation': 'Validasi data',
+      'api-security-auditor': 'Audit keamanan API',
+      'authentication-security': 'Amankan proses login',
+      'authorization-rbac': 'Atur hak akses',
+      'csrf-protection': 'Cegah serangan CSRF',
+      'file-upload-security': 'Amankan unggahan berkas',
+      'idor-access-control': 'Cegah akses data ilegal',
+      'laravel-security': 'Audit keamanan Laravel',
+      'php-security': 'Audit keamanan PHP',
+      'security-code-review': 'Tinjau keamanan kode',
+      'security-report-generator': 'Susun laporan keamanan',
+      'sql-injection-auditor': 'Cegah injeksi SQL',
+      'xss-security': 'Cegah serangan XSS'
+    };
+    if (descriptions[name]) return descriptions[name];
+    const categoryDescriptions: Record<string, string> = {
+      '1-core': 'Bantu pengerjaan kode',
+      '2-ui-ux': 'Bantu desain antarmuka',
+      '3-animation-visual': 'Bantu visual dan animasi',
+      '4-backend-api': 'Bantu backend dan API',
+      'cyber-security': 'Bantu keamanan aplikasi',
+      workspace: 'Panduan khusus proyek'
+    };
+    return categoryDescriptions[category] || 'Panduan tugas khusus';
   }
 
   private async synthesizeEdgeFemaleTts(text: string): Promise<string | null> {
@@ -541,19 +644,39 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     );
     const url = await vscode.window.showInputBox({
       title: 'Share Screen Web ke Yuki / Codex',
-      prompt: 'Masukkan URL web lokal atau preview yang ingin dicek tampilannya (juga dibuka di VS Code Simple Browser)',
+      prompt: 'Alamat sama: langsung review. Ganti seluruh alamat jika ingin membuka halaman lain.',
       value: lastUrl,
       placeHolder: 'http://localhost:3000'
     });
     if (!url || !url.trim()) return;
 
-    const cleanUrl = url.trim();
+    const inputUrl = url.trim();
+    const normalizedUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(inputUrl)
+      ? inputUrl
+      : `http://${inputUrl}`;
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(normalizedUrl);
+    } catch {
+      void vscode.window.showWarningMessage('Alamat website tidak valid. Contoh: http://localhost:3000');
+      return;
+    }
+    if (!['http:', 'https:'].includes(parsedUrl.protocol) || parsedUrl.username || parsedUrl.password) {
+      void vscode.window.showWarningMessage('Gunakan alamat HTTP/HTTPS tanpa username atau password.');
+      return;
+    }
+    const cleanUrl = parsedUrl.toString();
     await this.context.globalState.update('yukiLastWebUrl', cleanUrl);
 
-    try {
-      await vscode.commands.executeCommand('simpleBrowser.show', cleanUrl);
-    } catch {
-      // ignore if simpleBrowser command is unavailable
+    const lastOpenedUrl = this.context.globalState.get<string>('yukiOpenedWebUrl', '');
+    const isSamePage = lastOpenedUrl === cleanUrl;
+    if (!isSamePage) {
+      try {
+        await vscode.commands.executeCommand('simpleBrowser.show', cleanUrl);
+        await this.context.globalState.update('yukiOpenedWebUrl', cleanUrl);
+      } catch {
+        // Screenshot and review can still run if Simple Browser is unavailable.
+      }
     }
 
     const outPng = path.join(os.tmpdir(), `llmswitcher_web_${Date.now()}.png`);
@@ -603,14 +726,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           );
           return;
         }
-        const previewUri = this.view.webview
-          .asWebviewUri(vscode.Uri.file(outPng))
-          .toString();
-        this.postMessage({
-          type: 'attachedImage',
-          path: outPng,
-          previewUri,
-          label: cleanUrl
+        void this.handlePrompt(
+          `Tinjau website ${cleanUrl} berdasarkan screenshot yang dilampirkan. Lakukan review visual langsung dengan fokus pada keterbacaan, hierarki informasi, navigasi, kontras, konsistensi komponen, dan kemungkinan masalah tampilan pada ukuran layar yang terlihat. Berikan temuan konkret beserta lokasi/elemen yang tampak dan saran perbaikan ringkas. Ini hanya review; jangan mengubah kode. Jika ada hal yang tidak bisa dipastikan dari screenshot, sebutkan batasannya.`,
+          this.context.globalState.get<string>('yukiSelectedModel', 'auto'),
+          'review',
+          false,
+          outPng
+        ).catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error);
+          void vscode.window.showErrorMessage(`Gagal memulai review website: ${message}`);
         });
       }
     );
@@ -636,6 +760,45 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       path: fileUri.fsPath,
       previewUri,
       label: path.basename(fileUri.fsPath)
+    });
+  }
+
+  private async handlePastedImage(dataUrl: string): Promise<void> {
+    if (!this.view) return;
+
+    const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+=*)$/.exec(dataUrl);
+    if (!match) {
+      void vscode.window.showWarningMessage('Format gambar clipboard tidak didukung. Gunakan PNG, JPG, atau WebP.');
+      return;
+    }
+
+    const mimeType = match[1];
+    const imageBuffer = Buffer.from(match[2], 'base64');
+    const maxImageBytes = 8 * 1024 * 1024;
+    if (imageBuffer.length === 0 || imageBuffer.length > maxImageBytes) {
+      void vscode.window.showWarningMessage('Ukuran gambar maksimal 8 MB.');
+      return;
+    }
+
+    const hasValidSignature = mimeType === 'image/png'
+      ? imageBuffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      : mimeType === 'image/jpeg'
+        ? imageBuffer[0] === 0xff && imageBuffer[1] === 0xd8 && imageBuffer[2] === 0xff
+        : imageBuffer.toString('ascii', 0, 4) === 'RIFF' && imageBuffer.toString('ascii', 8, 12) === 'WEBP';
+    if (!hasValidSignature) {
+      void vscode.window.showWarningMessage('Isi clipboard bukan gambar PNG, JPG, atau WebP yang valid.');
+      return;
+    }
+
+    const extension = mimeType === 'image/jpeg' ? 'jpg' : mimeType.slice('image/'.length);
+    const imagePath = path.join(os.tmpdir(), `llmswitcher-paste-${crypto.randomUUID()}.${extension}`);
+    await fs.promises.writeFile(imagePath, imageBuffer, { flag: 'wx' });
+    const previewUri = this.view.webview.asWebviewUri(vscode.Uri.file(imagePath)).toString();
+    this.postMessage({
+      type: 'attachedImage',
+      path: imagePath,
+      previewUri,
+      label: 'Gambar dari clipboard'
     });
   }
 
@@ -741,9 +904,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     selectedModel?: string,
     selectedSkillId?: string,
     selectedAutoTest?: boolean,
-    imagePath?: string
+    imagePath?: string,
+    selectedAgent?: AgentBackend
   ): Promise<void> {
     const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const agent: AgentBackend =
+      selectedAgent ||
+      this.context.globalState.get<AgentBackend>('yukiSelectedAgent', 'codex');
     const model =
       selectedModel ||
       this.context.globalState.get<string>('yukiSelectedModel', 'auto');
@@ -775,10 +942,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
 
     const imagePaths = imagePath && fs.existsSync(imagePath) ? [imagePath] : undefined;
+    const activeSession = this.loadSessions().find((s) => s.id === this.activeSessionId);
+    const resumeThreadId =
+      activeSession?.agent && activeSession.agent !== agent ? undefined : this.threadId;
     this.runner.runPrompt(
       effectivePrompt,
       cwd,
-      this.threadId,
+      resumeThreadId,
       model,
       {
       onThreadId: (id) => {
@@ -787,6 +957,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const idx = sessions.findIndex((s) => s.id === this.activeSessionId);
         if (idx !== -1) {
           sessions[idx].threadId = id;
+          sessions[idx].agent = agent;
           void this.saveSessions(sessions);
         }
       },
@@ -802,7 +973,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       onDone: (ok, error) => {
         let friendlyError = error;
         if (error && error.includes('not supported when using Codex with a ChatGPT account')) {
-          friendlyError = `${error}\n💡 Tip: Ganti model GPT di dropdown kanan bawah (misal ke gpt-5.3-codex atau gpt-5.6-luna).`;
+          friendlyError = `${error}\n💡 Tip: Coba pilih GPT-6.2 Sol atau GPT-5.6 Luna di dropdown kanan bawah.`;
         }
         if (friendlyError) {
           void this.appendMessageToSession({ role: 'error', text: friendlyError });
@@ -815,7 +986,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         });
         this.onAfterTurn();
       }
-    }, imagePaths);
+    }, imagePaths, agent);
   }
 
   private resolveWorkspaceMediaInText(text: string, cwd?: string): string {
@@ -924,7 +1095,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const auth = this.manager.inspectCurrentAuth();
     const activeLabel = active?.name ?? auth.accountHint ?? 'Not Logged In';
     const availableModels = this.getAvailableModels();
+    const savedAgent = this.context.globalState.get<AgentBackend>('yukiSelectedAgent', 'codex');
     const savedModel = this.context.globalState.get<string>('yukiSelectedModel', 'auto');
+    const agentModelsMap: Record<AgentBackend, string[]> = {
+      codex: availableModels,
+      agy: [
+        'auto',
+        'gemini-4-hydrogen-high',
+        'gemini-4-hydrogen-xhigh',
+        'gemini-4-hydrogen-medium',
+        'gemini-4-hydrogen-low'
+      ],
+      claude: ['auto', 'sonnet', 'opus', 'haiku'],
+      gemini: ['auto', 'gemini-2.5-pro', 'gemini-2.5-flash']
+    };
+    const initialModels = agentModelsMap[savedAgent] ?? availableModels;
     const voiceEnabled = this.context.globalState.get<boolean>('yukiVoiceEnabled', true);
     const proactiveEnabled = this.context.globalState.get<boolean>('yukiProactiveEnabled', true);
     const autoAuditEnabled = this.context.globalState.get<boolean>('yukiAutoAuditEnabled', false);
@@ -933,15 +1118,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const sleepMode = this.context.globalState.get<boolean>('yukiSleepMode', false);
     const discoveredSkills = this.skillManager.discoverSkills();
     const skillOptionsHtml = discoveredSkills
-      .map(
-        (s) =>
-          `<option value="${this.escapeHtml(s.id)}" title="${this.escapeHtml(s.description)}" ${s.id === savedHermesSkill ? 'selected' : ''}>[${this.escapeHtml(s.category)}] ${this.escapeHtml(s.name)}</option>`
-      )
+      .map((skill) => {
+        const summary = this.getSkillShortDescription(skill.name, skill.category);
+        return `<option value="${this.escapeHtml(skill.id)}" title="${this.escapeHtml(summary)}" data-summary="${this.escapeHtml(summary)}" ${skill.id === savedHermesSkill ? 'selected' : ''}>${this.escapeHtml(skill.name)} · ${this.escapeHtml(summary)}</option>`;
+      })
       .join('');
-    const modelOptionsHtml = availableModels
+    const modelOptionsHtml = initialModels
       .map(
         (m) =>
-          `<option value="${this.escapeHtml(m)}" ${m === savedModel ? 'selected' : ''}>${m === 'auto' ? 'Model: Auto' : this.escapeHtml(m)}</option>`
+          `<option value="${this.escapeHtml(m)}" ${m === savedModel ? 'selected' : ''}>${this.escapeHtml(this.getModelDisplayName(m))}</option>`
       )
       .join('');
 
@@ -1362,11 +1547,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       cursor: default;
     }
     .mode-hint {
-      font-size: 10px;
+      flex: 0 1 112px;
+      min-width: 0;
+      overflow: hidden;
       color: var(--muted);
-      line-height: 1.3;
-      padding: 0 2px;
+      font-size: 9px;
+      line-height: 1.2;
+      padding-left: 6px;
+      border-left: 1px solid var(--border);
+      white-space: nowrap;
+      text-overflow: ellipsis;
     }
+    .mode-hint:empty { display: none; }
     .attach-bar {
       display: none;
       align-items: center;
@@ -1645,19 +1837,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           <option value="review" ${savedHermesSkill === 'review' ? 'selected' : ''}>🐛 Cari Bug &amp; Saran UI — Audit kode &amp; tampilan</option>
           ${skillOptionsHtml}
         </select>
+        <span class="mode-hint" id="modeHint" aria-live="polite"></span>
         <button class="icon-btn ${hermesAutoTest ? '' : 'off'}" id="autoTestBtn" title="Auto-Test setelah edit kode: ${hermesAutoTest ? 'ON' : 'OFF'}">🧪 Test</button>
         <button class="icon-btn" id="refreshSkillsBtn" title="Scan ulang folder skills">↻</button>
       </div>
-      <div class="mode-hint" id="modeHint"></div>
       <div class="attach-bar" id="attachBar">
         <img class="attach-thumb" id="attachThumb" alt="Preview" />
         <span class="attach-label" id="attachLabel"></span>
         <button class="icon-btn" id="clearAttachBtn" title="Hapus lampiran">✕</button>
       </div>
-      <textarea id="promptInput" placeholder="Tanya atau minta Codex edit kode... (Enter kirim, Shift+Enter baris baru)"></textarea>
+      <textarea id="promptInput" placeholder="Tulis pesan atau tempel gambar (Ctrl+V)..."></textarea>
       <div class="composer-bar">
         <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
-          <select class="theme-select" id="modelSelect" title="Pilih Model GPT / Codex">
+          <select class="theme-select" id="agentSelect" title="Pilih Agent CLI (Codex, Antigravity, Claude, Gemini)">
+            <option value="codex" ${savedAgent === 'codex' ? 'selected' : ''}>⚡ Codex</option>
+            <option value="agy" ${savedAgent === 'agy' ? 'selected' : ''}>🚀 Antigravity</option>
+            <option value="claude" ${savedAgent === 'claude' ? 'selected' : ''}>🟣 Claude</option>
+            <option value="gemini" ${savedAgent === 'gemini' ? 'selected' : ''}>🔵 Gemini CLI</option>
+          </select>
+          <select class="theme-select" id="modelSelect" title="Pilih Model">
             ${modelOptionsHtml}
           </select>
           <button class="icon-btn" id="captureWebBtn" title="Share Screen / Cek Tampilan Web di VS Code">🌐 Web</button>
@@ -1673,6 +1871,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const BG_URIS = ${JSON.stringify(bgUris)};
     const RIG_URIS = ${JSON.stringify(rigUris)};
     const EXPR_URIS = ${JSON.stringify(exprUris)};
+    const AGENT_MODELS = ${JSON.stringify(agentModelsMap)};
     const EXPR_LABELS = {
       smile: 'Smile',
       happy: 'Excited',
@@ -1710,6 +1909,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const sendBtn = document.getElementById('sendBtn');
     const accountLabel = document.getElementById('accountLabel');
     const themeSelect = document.getElementById('themeSelect');
+    const agentSelect = document.getElementById('agentSelect');
     const modelSelect = document.getElementById('modelSelect');
     const skillSelect = document.getElementById('skillSelect');
     const modeHint = document.getElementById('modeHint');
@@ -2175,6 +2375,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             vscode.postMessage({
               type: 'sendPrompt',
               text: replyText,
+              agent: agentSelect.value,
               model: modelSelect.value,
               skillId: skillSelect.value,
               autoTest: hermesAutoTest
@@ -2214,17 +2415,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       const text = promptInput.value.trim();
-      if (!text) return;
+      const promptText = text || (pendingImagePath ? 'Tolong analisis gambar yang terlampir.' : '');
+      if (!promptText) return;
       lastUserInteractionAt = Date.now();
       promptInput.value = '';
       const imagePath = pendingImagePath || undefined;
-      const userLabel = imagePath ? text + '\\n📎 Lampiran: ' + attachLabel.textContent : text;
+      const userLabel = imagePath
+        ? (text || 'Tolong analisis gambar yang terlampir.') + '\\n📎 Lampiran: ' + attachLabel.textContent
+        : promptText;
       pendingImagePath = '';
       attachBar.classList.remove('show');
       appendMessage('msg-user', userLabel);
       vscode.postMessage({
         type: 'sendPrompt',
-        text,
+        text: promptText,
+        agent: agentSelect.value,
         model: modelSelect.value,
         skillId: skillSelect.value,
         autoTest: hermesAutoTest,
@@ -2346,6 +2551,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
     });
 
+    agentSelect.addEventListener('change', () => {
+      const ag = agentSelect.value;
+      const list = AGENT_MODELS[ag] || ['auto'];
+      modelSelect.innerHTML = list
+        .map((m) => '<option value="' + m + '">' + (m === 'auto' ? 'Model: Auto' : m) + '</option>')
+        .join('');
+      modelSelect.value = 'auto';
+      vscode.postMessage({ type: 'saveAgent', agent: ag });
+      vscode.postMessage({ type: 'saveModel', model: 'auto' });
+      const label = agentSelect.options[agentSelect.selectedIndex]?.text || ag;
+      setMood('wink', 'Yuki • Agent: ' + label, 2000);
+    });
+
     modelSelect.addEventListener('change', () => {
       vscode.postMessage({ type: 'saveModel', model: modelSelect.value });
     });
@@ -2354,15 +2572,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const val = skillSelect.value;
       const opt = skillSelect.options[skillSelect.selectedIndex];
       if (!val) {
-        modeHint.textContent = '💬 Chat Biasa: Tanya jawab cepat tanpa instruksi tambahan.';
+        modeHint.textContent = 'Tanya jawab cepat';
       } else if (val === 'auto') {
-        modeHint.textContent = '🛠️ Build + Auto-Test: Bangun/ubah kode pakai skill, lalu otomatis jalankan tes.';
+        modeHint.textContent = 'Buat fitur dan jalankan tes';
       } else if (val === 'review') {
-        modeHint.textContent = '🐛 Cari Bug & Saran UI: Audit bug, keamanan, dan beri saran perbaikan tampilan.';
+        modeHint.textContent = 'Periksa bug dan tampilan';
       } else {
-        const desc = (opt && opt.getAttribute('title')) || '';
-        modeHint.textContent = '🛠️ Skill: ' + (desc || opt?.textContent || val);
+        modeHint.textContent = opt?.dataset.summary || 'Panduan tugas khusus';
       }
+      modeHint.title = modeHint.textContent;
     }
     updateModeHint();
 
@@ -2381,6 +2599,37 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     attachImageBtn.addEventListener('click', () => {
       vscode.postMessage({ type: 'pickAttachImage' });
+    });
+
+    promptInput.addEventListener('paste', (event) => {
+      const clipboard = event.clipboardData;
+      if (!clipboard) return;
+      const imageItem = Array.from(clipboard.items).find((item) =>
+        ['image/png', 'image/jpeg', 'image/webp'].includes(item.type)
+      );
+      if (!imageItem) return;
+
+      const imageFile = imageItem.getAsFile();
+      if (!imageFile) return;
+      event.preventDefault();
+
+      const pastedText = clipboard.getData('text/plain');
+      if (pastedText) {
+        promptInput.setRangeText(pastedText, promptInput.selectionStart, promptInput.selectionEnd, 'end');
+      }
+      if (imageFile.size > 8 * 1024 * 1024) {
+        setMood('surprised', 'Gambar terlalu besar (maksimal 8 MB).', 3000);
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result !== 'string') return;
+        vscode.postMessage({ type: 'pasteImage', imageDataUrl: reader.result });
+        setMood('curious', 'Menyiapkan gambar dari clipboard...', 2500);
+      };
+      reader.onerror = () => setMood('surprised', 'Gambar clipboard gagal dibaca.', 3000);
+      reader.readAsDataURL(imageFile);
     });
 
     clearAttachBtn.addEventListener('click', () => {
@@ -2632,11 +2881,22 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       } else if (msg.type === 'skillsList') {
         const current = skillSelect.value;
         const list = Array.isArray(msg.skills) ? msg.skills : [];
-        skillSelect.innerHTML =
-          '<option value="">💬 Chat Biasa — Tanya jawab cepat</option>' +
-          '<option value="auto">🛠️ Build + Auto-Test — Buat fitur &amp; tes (' + list.length + ' Skill)</option>' +
-          '<option value="review">🐛 Cari Bug &amp; Saran UI — Audit kode &amp; tampilan</option>' +
-          list.map((s) => '<option value="' + s.id.replace(/"/g, '&quot;') + '" title="' + (s.description || '').replace(/"/g, '&quot;') + '">[' + s.category + '] ' + s.name + '</option>').join('');
+        const addSkillOption = (value, label, description = '', summary = '') => {
+          const option = document.createElement('option');
+          option.value = value;
+          option.textContent = label;
+          if (description) option.title = description;
+          if (summary) option.dataset.summary = summary;
+          skillSelect.appendChild(option);
+        };
+        skillSelect.replaceChildren();
+        addSkillOption('', '💬 Chat Biasa — Tanya jawab cepat');
+        addSkillOption('auto', '🛠️ Build + Auto-Test — Buat fitur & tes (' + list.length + ' Skill)');
+        addSkillOption('review', '🐛 Cari Bug & Saran UI — Audit kode & tampilan');
+        list.forEach((skill) => {
+          const summary = skill.shortDescription || 'Panduan tugas khusus';
+          addSkillOption(skill.id, skill.name + ' · ' + summary, summary, summary);
+        });
         if (current) skillSelect.value = current;
         updateModeHint();
         setMood('wink', '🛠️ ' + list.length + ' skill dimuat!', 2000);
