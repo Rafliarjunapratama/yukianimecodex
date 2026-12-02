@@ -242,6 +242,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.postMessage({ type: 'accountInfo', label });
   }
 
+  public setActiveAgent(agent: AgentBackend): void {
+    this.threadId = undefined;
+    this.postMessage({ type: 'setAgent', agent });
+  }
+
   public notifyEditorActivity(
     kind: 'typing' | 'cursor',
     lineRatio?: number,
@@ -2784,6 +2789,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
       if (msg.type === 'accountInfo') {
         accountLabel.textContent = msg.label;
+      } else if (msg.type === 'setAgent') {
+        const ag = msg.agent || 'codex';
+        agentSelect.value = ag;
+        const list = AGENT_MODELS[ag] || ['auto'];
+        modelSelect.innerHTML = list
+          .map((m) => '<option value="' + m + '">' + (m === 'auto' ? 'Model: Auto' : m) + '</option>')
+          .join('');
+        modelSelect.value = 'auto';
+        setMood('wink', 'Yuki • Agent: ' + (agentSelect.options[agentSelect.selectedIndex]?.text || ag), 2000);
       } else if (msg.type === 'editorActivity') {
         if (sleepMode) return;
         if (msg.fileName) lastActiveFile = msg.fileName;

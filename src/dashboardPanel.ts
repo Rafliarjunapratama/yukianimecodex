@@ -1,5 +1,21 @@
 import * as vscode from 'vscode';
+import { AgentBackend } from './codexRunner';
 import { CodexProfile, RateLimitSnapshot, RateLimitWindow, UsageSummary } from './types';
+
+export interface AgyQuotaItem {
+  label: string;
+  leftPct: number;
+  resetsAt?: string;
+}
+
+export interface LlmProviderStatus {
+  id: AgentBackend;
+  name: string;
+  installed: boolean;
+  accountHint?: string;
+  quotas?: AgyQuotaItem[];
+  installHint?: string;
+}
 
 export interface DashboardCallbacks {
   getState: () => {
@@ -10,6 +26,8 @@ export interface DashboardCallbacks {
     activeRateLimit?: RateLimitSnapshot;
     authValid: boolean;
     usage: UsageSummary;
+    activeAgent: AgentBackend;
+    providers: LlmProviderStatus[];
   };
   onSwitch: (id: string) => Promise<void>;
   onSaveCurrent: () => Promise<void>;
@@ -18,6 +36,8 @@ export interface DashboardCallbacks {
   onRemove: (id: string) => Promise<void>;
   onOpenFolder: () => Promise<void>;
   onRefreshLive: () => Promise<void>;
+  onSelectAgent: (agent: AgentBackend) => Promise<void>;
+  onProviderLogin: (agent: AgentBackend) => Promise<void>;
 }
 
 /**
@@ -71,6 +91,17 @@ export class DashboardPanel {
           case 'openFolder':
             await this.callbacks.onOpenFolder();
             break;
+          case 'selectAgent':
+            if (message.id) {
+              await this.callbacks.onSelectAgent(message.id as AgentBackend);
+              this.update();
+            }
+            break;
+          case 'providerLogin':
+            if (message.id) {
+              await this.callbacks.onProviderLogin(message.id as AgentBackend);
+            }
+            break;
         }
       },
       null,
@@ -123,8 +154,65 @@ export class DashboardPanel {
 
   private getHtml(): string {
     const state = this.callbacks.getState();
-    const { activeProfile, profiles, authHint, planType, activeRateLimit, authValid, usage } = state;
+    const {
+      activeProfile,
+      profiles,
+      authHint,
+      planType,
+      activeRateLimit,
+      authValid,
+      usage,
+      activeAgent,
+      providers
+    } = state;
     const nonce = this.createNonce();
+
+    const providersHtml = (providers ?? [])
+      .map((prov) => {
+        const isCurrent = prov.id === activeAgent;
+        const statusBadge = isCurrent
+          ? '<span class="badge badge-active">ACTIVE AGENT</span>'
+          : prov.installed
+            ? '<span class="badge badge-live">READY</span>'
+            : '<span class="badge badge-plan">NOT INSTALLED</span>';
+        const quotaBars = (prov.quotas ?? [])
+          .map((q) => {
+            const fillClass = q.leftPct <= 15 ? 'fill-high' : q.leftPct <= 40 ? 'fill-warn' : 'fill-ok';
+            const resetTxt = q.resetsAt ? ` • Reset ${this.formatRelativeFuture(q.resetsAt)}` : '';
+            return `
+              <div class="quota-item" style="margin-top:8px;">
+                <div class="quota-head">
+                  <span><strong>${this.escapeHtml(q.label)}</strong>${this.escapeHtml(resetTxt)}</span>
+                  <span><strong>${q.leftPct}% left</strong></span>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-fill ${fillClass}" style="width:${Math.max(0, Math.min(100, q.leftPct))}%"></div>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+        return `
+          <div class="profile-row ${isCurrent ? 'profile-active' : ''}" style="flex-direction:column;align-items:stretch;">
+            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+              <div class="profile-info">
+                <div class="profile-name">${this.escapeHtml(prov.name)} ${statusBadge}</div>
+                <div class="profile-meta">${this.escapeHtml(prov.accountHint || prov.installHint || '')}</div>
+              </div>
+              <div class="profile-actions">
+                ${
+                  isCurrent
+                    ? `<button class="btn btn-secondary" disabled>Dipakai</button>`
+                    : `<button class="btn btn-primary" data-action="selectAgent" data-id="${this.escapeHtml(prov.id)}">Pakai Agent Ini</button>`
+                }
+                <button class="btn btn-ghost" data-action="providerLogin" data-id="${this.escapeHtml(prov.id)}">${prov.installed ? 'Terminal / Login' : 'Install / Login'}</button>
+              </div>
+            </div>
+            ${quotaBars}
+          </div>
+        `;
+      })
+      .join('');
 
     const maxDailyTokens = Math.max(
       1,
@@ -517,6 +605,16 @@ export class DashboardPanel {
       </div>
     </div>
 
+    <div class="card">
+      <div class="card-title">
+        <span>Multi-LLM &amp; Agent Switcher (Yuki Chat)</span>
+        <span>Aktif: ${this.escapeHtml(activeAgent.toUpperCase())}</span>
+      </div>
+      <div class="profiles-list">
+        ${providersHtml}
+      </div>
+    </div>
+
     ${rateLimitSection}
 
     <div class="grid-2">
@@ -739,6 +837,17 @@ export class DashboardPanel {
     if (hours < 24) return `${hours}j lalu`;
     const days = Math.floor(hours / 24);
     return `${days}h lalu`;
+  }
+
+  private formatRelativeFuture(iso: string): string {
+    const ms = new Date(iso).getTime() - Date.now();
+    if (Number.isNaN(ms) || ms <= 0) return 'sebentar lagi';
+    const mins = Math.floor(ms / 60000);
+    const hours = Math.floor(mins / 60);
+    const days = Math.floor(hours / 24);
+    if (days > 0) return `in ${days}d ${hours % 24}h`;
+    if (hours > 0) return `in ${hours}h ${mins % 60}m`;
+    return `in ${mins}m`;
   }
 
   private escapeHtml(str: string): string {

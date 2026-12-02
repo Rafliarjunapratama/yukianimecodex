@@ -1,7 +1,11 @@
+import { execFile } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { ChatViewProvider } from './chatViewProvider';
-import { DashboardPanel } from './dashboardPanel';
+import { AgentBackend, CodexRunner } from './codexRunner';
+import { AgyQuotaItem, DashboardPanel, LlmProviderStatus } from './dashboardPanel';
 import { ProfileManager } from './profileManager';
 import { CodexProfile, RateLimitWindow, UsageSummary } from './types';
 import { UsageTracker } from './usageTracker';
@@ -428,6 +432,116 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   };
 
+  const runnerHelper = new CodexRunner();
+  let cachedAgyQuotas: AgyQuotaItem[] = [];
+
+  const isBinaryAvailable = (resolvedPath: string): boolean => {
+    if (path.isAbsolute(resolvedPath)) {
+      return fs.existsSync(resolvedPath);
+    }
+    const envPath = process.env.PATH ?? '';
+    const dirs = envPath.split(path.delimiter).filter(Boolean);
+    const exts = process.platform === 'win32' ? ['', '.exe', '.cmd', '.bat'] : [''];
+    for (const dir of dirs) {
+      for (const ext of exts) {
+        if (fs.existsSync(path.join(dir, resolvedPath + ext))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const refreshAgyQuota = async (): Promise<void> => {
+    const agyBin = runnerHelper.resolveAgyBinary();
+    if (!isBinaryAvailable(agyBin)) return;
+    await new Promise<void>((resolve) => {
+      execFile(agyBin, ['usage'], { timeout: 8000, windowsHide: true }, (err, stdout) => {
+        if (!err && stdout) {
+          const parsed: AgyQuotaItem[] = [];
+          for (const line of stdout.split(/\r?\n/)) {
+            const parts = line.split('\t').map((s) => s.trim());
+            if (parts.length >= 3 && parts[2].endsWith('%')) {
+              const pct = parseFloat(parts[2].replace('%', ''));
+              if (!Number.isNaN(pct)) {
+                parsed.push({
+                  label: `${parts[0]} • ${parts[1]}`,
+                  leftPct: pct,
+                  resetsAt: parts[3] || undefined
+                });
+              }
+            }
+          }
+          if (parsed.length > 0) {
+            cachedAgyQuotas = parsed;
+            DashboardPanel.refreshIfOpen();
+          }
+        }
+        resolve();
+      });
+    });
+  };
+
+  const getProviderStatuses = (authHint?: string, authValid?: boolean): LlmProviderStatus[] => {
+    const home = os.homedir();
+    const codexBin = runnerHelper.resolveCodexBinary();
+    const agyBin = runnerHelper.resolveAgyBinary();
+    const claudeBin = runnerHelper.resolveClaudeBinary();
+    const geminiBin = runnerHelper.resolveGeminiBinary();
+
+    const agyInstalled = isBinaryAvailable(agyBin);
+    const claudeInstalled = isBinaryAvailable(claudeBin);
+    const geminiInstalled = isBinaryAvailable(geminiBin);
+
+    const geminiAuthed = fs.existsSync(path.join(home, '.gemini', 'oauth_creds.json'));
+    const claudeAuthed = fs.existsSync(path.join(home, '.claude', '.credentials.json')) ||
+      fs.existsSync(path.join(home, '.claude.json'));
+
+    return [
+      {
+        id: 'codex',
+        name: '⚡ OpenAI Codex CLI',
+        installed: isBinaryAvailable(codexBin),
+        accountHint: authValid ? `Login: ${authHint || 'Active'}` : 'Belum login Codex (~/.codex/auth.json)',
+        installHint: 'npm install -g @openai/codex'
+      },
+      {
+        id: 'agy',
+        name: '🚀 Google Antigravity (agy)',
+        installed: agyInstalled,
+        accountHint: agyInstalled
+          ? cachedAgyQuotas.length > 0
+            ? 'Terhubung (~/.gemini/bin/agy.exe) • Kuota live tersedia'
+            : 'Terpasang (~/.gemini/bin/agy.exe)'
+          : 'agy CLI belum terdeteksi',
+        quotas: cachedAgyQuotas,
+        installHint: 'Install Antigravity CLI (agy)'
+      },
+      {
+        id: 'claude',
+        name: '🟣 Claude Code CLI',
+        installed: claudeInstalled,
+        accountHint: claudeInstalled
+          ? claudeAuthed
+            ? 'CLI terpasang & sesi terdeteksi'
+            : 'CLI terpasang (klik Terminal / Login untuk masuk)'
+          : 'Belum terinstall — jalankan: npm install -g @anthropic-ai/claude-code',
+        installHint: 'npm install -g @anthropic-ai/claude-code'
+      },
+      {
+        id: 'gemini',
+        name: '🔵 Gemini CLI',
+        installed: geminiInstalled,
+        accountHint: geminiInstalled
+          ? geminiAuthed
+            ? 'Terhubung (~/.gemini/oauth_creds.json)'
+            : 'CLI terpasang (klik Terminal / Login untuk login Google)'
+          : 'Belum terinstall — jalankan: npm install -g @google/gemini-cli',
+        installHint: 'npm install -g @google/gemini-cli'
+      }
+    ];
+  };
+
   const openDashboard = (): void => {
     DashboardPanel.createOrShow({
       getState: () => {
@@ -438,6 +552,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const matchesActive =
           active &&
           (!auth.accountHint || !active.accountHint || auth.accountHint === active.accountHint);
+        const activeAgent = context.globalState.get<AgentBackend>('yukiSelectedAgent', 'codex');
         return {
           activeProfile: matchesActive ? active : undefined,
           profiles: store.profiles,
@@ -445,7 +560,9 @@ export function activate(context: vscode.ExtensionContext): void {
           planType: auth.planType ?? (matchesActive ? active?.planType : undefined),
           activeRateLimit: matchesActive ? active?.rateLimit : undefined,
           authValid: auth.exists && auth.valid,
-          usage
+          usage,
+          activeAgent,
+          providers: getProviderStatuses(auth.accountHint, auth.exists && auth.valid)
         };
       },
       onSwitch: async (id) => {
@@ -460,10 +577,34 @@ export function activate(context: vscode.ExtensionContext): void {
         manager.ensureProfilesDir();
         await vscode.env.openExternal(vscode.Uri.file(manager.profilesDir));
       },
-      onRefreshLive: refreshLiveUsage
+      onRefreshLive: async () => {
+        await Promise.all([refreshLiveUsage(), refreshAgyQuota()]);
+      },
+      onSelectAgent: async (agent) => {
+        await context.globalState.update('yukiSelectedAgent', agent);
+        chatProvider?.setActiveAgent(agent);
+        vscode.window.showInformationMessage(`Agent aktif Yuki Chat diganti ke: ${agent.toUpperCase()}`);
+      },
+      onProviderLogin: async (agent) => {
+        if (agent === 'codex') {
+          await handleFreshLogin();
+          return;
+        }
+        const term = vscode.window.createTerminal(`LLMSwitcher: ${agent}`);
+        term.show(true);
+        if (agent === 'agy') {
+          const bin = runnerHelper.resolveAgyBinary();
+          term.sendText(bin.includes(' ') ? `& "${bin}"` : bin);
+        } else if (agent === 'claude') {
+          term.sendText(isBinaryAvailable(runnerHelper.resolveClaudeBinary()) ? 'claude' : 'npm install -g @anthropic-ai/claude-code && claude');
+        } else if (agent === 'gemini') {
+          term.sendText(isBinaryAvailable(runnerHelper.resolveGeminiBinary()) ? 'gemini' : 'npm install -g @google/gemini-cli && gemini');
+        }
+      }
     });
 
     void refreshLiveUsage();
+    void refreshAgyQuota();
   };
 
   const refreshInterval = setInterval(() => {
