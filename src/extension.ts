@@ -494,8 +494,31 @@ export function activate(context: vscode.ExtensionContext): void {
     const geminiInstalled = isBinaryAvailable(geminiBin);
 
     const geminiAuthed = fs.existsSync(path.join(home, '.gemini', 'oauth_creds.json'));
-    const claudeAuthed = fs.existsSync(path.join(home, '.claude', '.credentials.json')) ||
-      fs.existsSync(path.join(home, '.claude.json'));
+    let geminiEmail = '';
+    try {
+      const gaPath = path.join(home, '.gemini', 'google_accounts.json');
+      if (fs.existsSync(gaPath)) {
+        const ga = JSON.parse(fs.readFileSync(gaPath, 'utf8')) as Record<string, unknown>;
+        if (typeof ga.active === 'string') geminiEmail = ga.active;
+      }
+    } catch {
+      // ignore
+    }
+
+    let claudeEmail = '';
+    try {
+      const cjPath = path.join(home, '.claude.json');
+      if (fs.existsSync(cjPath)) {
+        const cj = JSON.parse(fs.readFileSync(cjPath, 'utf8')) as Record<string, unknown>;
+        const oa = cj.oauthAccount as Record<string, unknown> | undefined;
+        if (typeof oa?.emailAddress === 'string') claudeEmail = oa.emailAddress;
+      }
+    } catch {
+      // ignore
+    }
+    const claudeAuthed =
+      Boolean(claudeEmail) ||
+      fs.existsSync(path.join(home, '.claude', '.credentials.json'));
 
     return [
       {
@@ -511,7 +534,7 @@ export function activate(context: vscode.ExtensionContext): void {
         installed: agyInstalled,
         accountHint: agyInstalled
           ? cachedAgyQuotas.length > 0
-            ? 'Terhubung (~/.gemini/bin/agy.exe) • Kuota live tersedia'
+            ? 'Login Aktif (~/.gemini/bin/agy.exe) • Kuota live terdeteksi'
             : 'Terpasang (~/.gemini/bin/agy.exe)'
           : 'agy CLI belum terdeteksi',
         quotas: cachedAgyQuotas,
@@ -522,10 +545,12 @@ export function activate(context: vscode.ExtensionContext): void {
         name: '🟣 Claude Code CLI',
         installed: claudeInstalled,
         accountHint: claudeInstalled
-          ? claudeAuthed
-            ? 'CLI terpasang & sesi terdeteksi'
-            : 'CLI terpasang (klik Terminal / Login untuk masuk)'
-          : 'Belum terinstall — jalankan: npm install -g @anthropic-ai/claude-code',
+          ? claudeEmail
+            ? `Login: ${claudeEmail}`
+            : claudeAuthed
+              ? 'CLI terpasang & sesi terdeteksi'
+              : 'CLI terpasang — belum login'
+          : 'Belum terinstall — npm install -g @anthropic-ai/claude-code',
         installHint: 'npm install -g @anthropic-ai/claude-code'
       },
       {
@@ -533,10 +558,12 @@ export function activate(context: vscode.ExtensionContext): void {
         name: '🔵 Gemini CLI',
         installed: geminiInstalled,
         accountHint: geminiInstalled
-          ? geminiAuthed
-            ? 'Terhubung (~/.gemini/oauth_creds.json)'
-            : 'CLI terpasang (klik Terminal / Login untuk login Google)'
-          : 'Belum terinstall — jalankan: npm install -g @google/gemini-cli',
+          ? geminiEmail
+            ? `Login: ${geminiEmail}`
+            : geminiAuthed
+              ? 'Terhubung (~/.gemini/oauth_creds.json)'
+              : 'CLI terpasang — belum login'
+          : 'Belum terinstall — npm install -g @google/gemini-cli',
         installHint: 'npm install -g @google/gemini-cli'
       }
     ];

@@ -251,6 +251,36 @@ export class DashboardPanel {
       })
       .join('');
 
+    const otherAccountsHtml = (providers ?? [])
+      .filter((p) => p.id !== 'codex')
+      .map((prov) => {
+        const badge = prov.quotas && prov.quotas.length > 0
+          ? '<span class="badge badge-active">LOGGED IN</span>'
+          : prov.installed
+            ? '<span class="badge badge-live">READY</span>'
+            : '<span class="badge badge-plan">NOT INSTALLED</span>';
+        const quotaText = (prov.quotas ?? [])
+          .map((q) => `${q.label}: ${q.leftPct}% left`)
+          .join(' • ');
+        const metaText = [prov.accountHint, quotaText].filter(Boolean).join(' • ') || prov.installHint || '';
+        return `
+          <div class="profile-row ${prov.id === activeAgent ? 'profile-active' : ''}">
+            <div class="profile-info">
+              <div class="profile-name">
+                ${this.escapeHtml(prov.name)}
+                ${badge}
+              </div>
+              <div class="profile-meta">${this.escapeHtml(metaText)}</div>
+            </div>
+            <div class="profile-actions">
+              <button class="btn btn-primary" data-action="selectAgent" data-id="${this.escapeHtml(prov.id)}">${prov.id === activeAgent ? 'Dipakai' : 'Pakai'}</button>
+              <button class="btn btn-ghost" data-action="providerLogin" data-id="${this.escapeHtml(prov.id)}">${prov.installed ? 'Login / Terminal' : 'Install'}</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
     const profilesHtml =
       profiles.length === 0
         ? `<div class="empty-state">Belum ada profil tersimpan. Klik <strong>Save Current</strong> untuk menyimpan akun yang sedang login.</div>`
@@ -666,6 +696,16 @@ export class DashboardPanel {
       </div>
       <div class="profiles-list">
         ${profilesHtml}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>Akun Login Provider Lain (Antigravity, Claude, Gemini)</span>
+        <span>${(providers ?? []).filter((p) => p.id !== 'codex' && p.installed).length} / 3 CLI Siap</span>
+      </div>
+      <div class="profiles-list">
+        ${otherAccountsHtml}
       </div>
     </div>
   </div>
